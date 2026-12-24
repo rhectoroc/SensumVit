@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { withRetry } from '../../utils/retry.js';
 import { buildCompilerUserPrompt, COMPILER_SYSTEM_PROMPT } from './prompt.js';
 import type {
   ChapterCompilerProvider,
@@ -18,19 +19,21 @@ export class GeminiChapterCompilerProvider implements ChapterCompilerProvider {
   }
 
   async compile(input: CompileChapterInput): Promise<CompileChapterOutput> {
-    const response = await this.client.models.generateContent({
-      model: this.model,
-      config: {
-        systemInstruction: COMPILER_SYSTEM_PROMPT,
-        temperature: 0.5,
-      },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: buildCompilerUserPrompt(input) }],
+    const response = await withRetry(() =>
+      this.client.models.generateContent({
+        model: this.model,
+        config: {
+          systemInstruction: COMPILER_SYSTEM_PROMPT,
+          temperature: 0.5,
         },
-      ],
-    });
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: buildCompilerUserPrompt(input) }],
+          },
+        ],
+      }),
+    );
 
     const content = response.text?.trim() ?? '';
     if (!content) {

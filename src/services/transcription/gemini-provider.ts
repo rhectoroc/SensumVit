@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { withRetry } from '../../utils/retry.js';
 import type {
   TranscriptionInput,
   TranscriptionProvider,
@@ -29,23 +30,25 @@ export class GeminiTranscriptionProvider implements TranscriptionProvider {
       ? `${FAITHFUL_TRANSCRIPTION_PROMPT}\nIdioma esperado: ${input.languageHint}.`
       : FAITHFUL_TRANSCRIPTION_PROMPT;
 
-    const response = await this.client.models.generateContent({
-      model: this.model,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: prompt },
-            {
-              inlineData: {
-                mimeType: input.mimeType,
-                data: input.audioBuffer.toString('base64'),
+    const response = await withRetry(() =>
+      this.client.models.generateContent({
+        model: this.model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType: input.mimeType,
+                  data: input.audioBuffer.toString('base64'),
+                },
               },
-            },
-          ],
-        },
-      ],
-    });
+            ],
+          },
+        ],
+      }),
+    );
 
     const text = response.text?.trim() ?? '';
     if (!text) {

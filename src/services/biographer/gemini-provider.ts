@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { withRetry } from '../../utils/retry.js';
 import { BIOGRAPHER_SYSTEM_PROMPT, buildBiographerUserPrompt } from './prompt.js';
 import {
   BiographerAnalysisSchema,
@@ -31,20 +32,22 @@ export class GeminiBiographerProvider implements BiographerProvider {
   }
 
   async analyze(input: BiographerInput): Promise<BiographerResult> {
-    const response = await this.client.models.generateContent({
-      model: this.model,
-      config: {
-        systemInstruction: BIOGRAPHER_SYSTEM_PROMPT,
-        responseMimeType: 'application/json',
-        temperature: 0.4,
-      },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: buildBiographerUserPrompt(input) }],
+    const response = await withRetry(() =>
+      this.client.models.generateContent({
+        model: this.model,
+        config: {
+          systemInstruction: BIOGRAPHER_SYSTEM_PROMPT,
+          responseMimeType: 'application/json',
+          temperature: 0.4,
         },
-      ],
-    });
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: buildBiographerUserPrompt(input) }],
+          },
+        ],
+      }),
+    );
 
     const rawText = response.text?.trim() ?? '';
     if (!rawText) {
