@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sensumvit-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sensumvit
+      POSTGRES_PASSWORD: sensumvit
+      POSTGRES_DB: sensumvit
+    ports:
+      - "5432:5432"
+    volumes:
+      - sensumvit_pgdata:/var/lib/postgresql/data
+
+volumes:
+  sensumvit_pgdata:

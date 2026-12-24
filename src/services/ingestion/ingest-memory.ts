@@ -1,0 +1,168 @@
+import type { ChannelType, MemoryRepository } from '../../db/repository.js';
+import type { BiographerProvider } from '../biographer/types.js';
+import { persistOriginalAudio } from '../transcription/audio-storage.js';
+import type { TranscriptionProvider } from '../transcription/types.js';
+
+export interface IngestMemoryInput {
+  channel: ChannelType;
+  channelMessageId: string;
+  authorChannelId: string;
+  authorDisplayName: string;
+  capturedAt: Date;
+  text?: string;
+  audio?: {
+    buffer: Buffer;
+    mimeType: string;
+    fileName?: string;
+    durationSec?: number;
+  };
+}
+
+export interface IngestMemoryResult {
+  duplicate: boolean;
+  rawEntryId: string;
+  replyText: string;
+}
+
+export interface IngestionDeps {
+  repository: MemoryRepository;
+  transcriptionProvider: TranscriptionProvider;
+  biographerProvider: BiographerProvider;
+  audioStorageDir: string;
+  persistAudio?: typeof persistOriginalAudio;
+}
+
+export function formatZeroFrictionReply(
+  botReply: string,
+  followUpQuestion: string | null,
+): string {
+  const base = botReply.trim();
+  const question = followUpQuestion?.trim();
+  if (!question) {
+    return base;
+  }
+  return `${base}\n\n${question}`;
+}
+
+/**
+ * Orquesta la captura de una memoria:
+ * 1. Idempotencia por canal + messageId.
+ * 2. Si es voz, guarda el audio original intacto y lo transcribe fielmente.
+ * 3. Persiste `raw_entries` ANTES de invocar al biógrafo (Soberanía y Fidelidad).
+ * 4. Clasifica, extrae entidades y sugiere capítulo con el biógrafo IA.
+ * 5. Devuelve una respuesta breve, cálida y con máximo una pregunta opcional.
+ */
+export async function ingestMemory(
+  input: IngestMemoryInput,
+  deps: IngestionDeps,
+): Promise<IngestMemoryResult> {
+  const existing = await deps.repository.findRawEntryByChannelMessage(
+    input.channel,
+    input.channelMessageId,
+  );
+  if (existing) {
+    return {
+      duplicate: true,
+      rawEntryId: existing.id,
+      replyText: 'Ya tenía ese recuerdo guardado.',
+    };
+  }
+
+  const author = await deps.repository.findOrCreateAuthorByTelegram(
+    input.authorChannelId,
+    input.authorDisplayName,
+  );
+
+  let inputType: 'voice' | 'text';
+  let rawText: string | null = null;
+  let transcriptText: string | null = null;
+  let audioUri: string | null = null;
+  let audioMimeType: string | null = null;
+  let audioDurationSec: number | null = null;
+  let transcriptionProviderName: string | null = null;
+
+  if (input.audio) {
+    inputType = 'voice';
+    const saveAudio = deps.persistAudio ?? persistOriginalAudio;
+    const stored = await saveAudio(
+      deps.audioStorageDir,
+      author.id,
+      input.audio.buffer,
+      input.audio.mimeType,
+      input.audio.fileName,
+    );
+    audioUri = stored.audioUri;
+    audioMimeType = input.audio.mimeType;
+    audioDurationSec = input.audio.durationSec ?? null;
+
+    const transcription = await deps.transcriptionProvider.transcribe({
+      audioBuffer: input.audio.buffer,
+      mimeType: input.audio.mimeType,
+      fileName: stored.fileName,
+      languageHint: 'es',
+    });
+
+    transcriptText = transcription.text;
+    transcriptionProviderName = transcription.provider;
+  } else if (input.text && input.text.trim().length > 0) {
+    inputType = 'text';
+    rawText = input.text.trim();
+  } else {
+    throw new Error('Incoming memory must contain either text or audio');
+  }
+
+  // Fuente de verdad persistida antes del análisis derivado
+  const rawEntry = await deps.repository.insertRawEntry({
+    authorId: author.id,
+    channel: input.channel,
+    channelMessageId: input.channelMessageId,
+    inputType,
+    rawText,
+    transcriptText,
+    audioUri,
+    audioMimeType,
+    audioDurationSec,
+    transcriptionProvider: transcriptionProviderName,
+    capturedAt: input.capturedAt,
+  });
+
+  const entryText = transcriptText ?? rawText ?? '';
+  const existingChapters = await deps.repository.listChapterTitles(author.id);
+
+  const biographerResult = await deps.biographerProvider.analyze({
+    entryText,
+    authorName: author.displayName,
+    existingChapters,
+    inputType,
+  });
+
+  const { analysis } = biographerResult;
+  const chapter = await deps.repository.findOrCreateChapter(
+    author.id,
+    analysis.suggested_chapter_title,
+    analysis.entities.epoca_aproximada,
+  );
+
+  const replyText = formatZeroFrictionReply(
+    analysis.bot_reply,
+    analysis.follow_up_question,
+  );
+
+  await deps.repository.insertEntryAnalysis({
+    rawEntryId: rawEntry.id,
+    entryKind: analysis.entry_kind,
+    entities: analysis.entities,
+    suggestedChapterTitle: analysis.suggested_chapter_title,
+    chapterId: chapter.id,
+    followUpQuestion: analysis.follow_up_question,
+    botReply: replyText,
+    provider: biographerResult.provider,
+    model: biographerResult.model,
+  });
+
+  return {
+    duplicate: false,
+    rawEntryId: rawEntry.id,
+    replyText,
+  };
+}
