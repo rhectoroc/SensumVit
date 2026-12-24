@@ -37,6 +37,13 @@ serve(
     port: env.PORT,
   },
   (info) => {
-    console.log(`SensumVit listening on http://localhost:${info.port}`);
+    const dbHost = (() => {
+      try {
+        return new URL(env.DATABASE_URL).host;
+      } catch {
+        return 'unknown';
+      }
+    })();
+    console.log(`SensumVit listening on http://localhost:${info.port} (db=${dbHost})`);
   },
 );

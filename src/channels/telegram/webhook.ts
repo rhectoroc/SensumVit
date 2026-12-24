@@ -160,50 +160,68 @@ export function createTelegramRoutes(config: TelegramWebhookConfig): Hono {
 
     if (message.voice || message.audio) {
       const media = message.voice ?? message.audio!;
-      const downloaded = await config.telegramClient.downloadFile(media.file_id);
+      void (async () => {
+        try {
+          const downloaded = await config.telegramClient.downloadFile(media.file_id);
+          const result = await ingestMemory(
+            {
+              channel: 'telegram',
+              channelMessageId,
+              authorChannelId: chatId,
+              authorDisplayName,
+              capturedAt,
+              audio: {
+                buffer: downloaded.buffer,
+                mimeType: media.mime_type ?? 'audio/ogg',
+                fileName: downloaded.filePath.split('/').pop(),
+                durationSec: media.duration,
+              },
+            },
+            config.ingestionDeps,
+          );
 
-      const result = await ingestMemory(
-        {
-          channel: 'telegram',
-          channelMessageId,
-          authorChannelId: chatId,
-          authorDisplayName,
-          capturedAt,
-          audio: {
-            buffer: downloaded.buffer,
-            mimeType: media.mime_type ?? 'audio/ogg',
-            fileName: downloaded.filePath.split('/').pop(),
-            durationSec: media.duration,
-          },
-        },
-        config.ingestionDeps,
-      );
+          if (!result.duplicate) {
+            await config.telegramClient.sendMessage(chatId, result.replyText);
+          }
+        } catch (err) {
+          console.error('[telegram-webhook] voice ingestion failed:', err);
+          await config.telegramClient
+            .sendMessage(chatId, 'Tuve un problema técnico al procesar tu nota de voz. Ya quedó registrado en los logs para revisarlo.')
+            .catch(() => {});
+        }
+      })();
 
-      if (!result.duplicate) {
-        await config.telegramClient.sendMessage(chatId, result.replyText);
-      }
-
-      return c.json({ ok: true, rawEntryId: result.rawEntryId, duplicate: result.duplicate });
+      return c.json({ ok: true, queued: 'voice' });
     }
 
     if (message.text && message.text.trim().length > 0) {
-      const result = await ingestMemory(
-        {
-          channel: 'telegram',
-          channelMessageId,
-          authorChannelId: chatId,
-          authorDisplayName,
-          capturedAt,
-          text: message.text,
-        },
-        config.ingestionDeps,
-      );
+      const text = message.text;
+      void (async () => {
+        try {
+          const result = await ingestMemory(
+            {
+              channel: 'telegram',
+              channelMessageId,
+              authorChannelId: chatId,
+              authorDisplayName,
+              capturedAt,
+              text,
+            },
+            config.ingestionDeps,
+          );
 
-      if (!result.duplicate) {
-        await config.telegramClient.sendMessage(chatId, result.replyText);
-      }
+          if (!result.duplicate) {
+            await config.telegramClient.sendMessage(chatId, result.replyText);
+          }
+        } catch (err) {
+          console.error('[telegram-webhook] text ingestion failed:', err);
+          await config.telegramClient
+            .sendMessage(chatId, 'Tuve un problema técnico al guardar tu mensaje. Intenta de nuevo en un momento.')
+            .catch(() => {});
+        }
+      })();
 
-      return c.json({ ok: true, rawEntryId: result.rawEntryId, duplicate: result.duplicate });
+      return c.json({ ok: true, queued: 'text' });
     }
 
     await config.telegramClient.sendMessage(
