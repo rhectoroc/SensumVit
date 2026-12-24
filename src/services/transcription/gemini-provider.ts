@@ -26,9 +26,17 @@ export class GeminiTranscriptionProvider implements TranscriptionProvider {
   }
 
   async transcribe(input: TranscriptionInput): Promise<TranscriptionResult> {
-    const prompt = input.languageHint
-      ? `${FAITHFUL_TRANSCRIPTION_PROMPT}\nIdioma esperado: ${input.languageHint}.`
-      : FAITHFUL_TRANSCRIPTION_PROMPT;
+    const hints = input.contextHints?.filter((h) => h.trim().length > 0).slice(0, 30) ?? [];
+    const promptParts = [FAITHFUL_TRANSCRIPTION_PROMPT];
+    if (input.languageHint) {
+      promptParts.push(`Idioma esperado: ${input.languageHint}.`);
+    }
+    if (hints.length > 0) {
+      promptParts.push(
+        `Nombres propios, personas o lugares frecuentes del autor (úsalos solo como referencia ortográfica si aparecen en el audio): ${hints.join(', ')}.`,
+      );
+    }
+    const prompt = promptParts.join('\n');
 
     const response = await withRetry(() =>
       this.client.models.generateContent({

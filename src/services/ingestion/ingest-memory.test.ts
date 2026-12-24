@@ -173,9 +173,11 @@ describe('ingestMemory pipeline', () => {
                 consolidated_note: null,
                 follow_up_question: '¿Con quién solías ir hasta el río?',
                 bot_reply: 'Guardé ese recuerdo de las tardes en bici tal como lo contaste.',
+                intent: 'relato',
                 author_profile_updates: {
                   preferred_name: null,
                   new_context_notes: [],
+                  corrections: [],
                 },
               },
             };
@@ -289,9 +291,11 @@ describe('ingestMemory pipeline', () => {
                   'Íbamos en bici al río por las tardes, siempre acompañado de mi primo Luis.',
                 follow_up_question: null,
                 bot_reply: 'Ya tenía ese recuerdo del río; sumé que ibas con tu primo Luis.',
+                intent: 'respuesta',
                 author_profile_updates: {
                   preferred_name: null,
                   new_context_notes: [],
+                  corrections: [],
                 },
               },
             };

@@ -19,12 +19,38 @@ describe('Biographer JSON parsing & prompt', () => {
     \`\`\``;
 
     const parsed = parseBiographerJson(raw);
+    expect(parsed.intent).toBe('relato');
     expect(parsed.entry_kind).toBe('memoria');
     expect(parsed.entities.personas).toEqual(['Abuelo Mateo']);
     expect(parsed.entities.lugares).toEqual(['Valencia']);
     expect(parsed.entities.epoca_aproximada).toBe('Veranos de infancia');
     expect(parsed.suggested_chapter_title).toBe('Veranos en casa del abuelo');
     expect(parsed.follow_up_question).toBe('¿Recuerdas a qué olía el taller cuando entrabas?');
+  });
+
+  it('parses corrections and intent when author fixes a prior detail', () => {
+    const raw = JSON.stringify({
+      intent: 'correccion',
+      entry_kind: 'memoria',
+      entities: { personas: ['Héctor Rafael Ollarves'], lugares: [], epoca_aproximada: null },
+      suggested_chapter_title: 'Primeras notas',
+      relation_type: 'complemento',
+      related_entry_id: 'raw-1',
+      consolidated_note: 'Mi padre se llama Héctor Rafael Ollarves.',
+      follow_up_question: null,
+      bot_reply: "Perfecto, anotado con 's': Héctor Rafael Ollarves.",
+      author_profile_updates: {
+        preferred_name: null,
+        new_context_notes: [],
+        corrections: [{ old_value: 'Héctor Rafael Ollarve', new_value: 'Héctor Rafael Ollarves' }],
+      },
+    });
+
+    const parsed = parseBiographerJson(raw);
+    expect(parsed.intent).toBe('correccion');
+    expect(parsed.author_profile_updates.corrections).toEqual([
+      { old_value: 'Héctor Rafael Ollarve', new_value: 'Héctor Rafael Ollarves' },
+    ]);
   });
 
   it('rejects invalid entry_kind values', () => {

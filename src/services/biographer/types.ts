@@ -3,6 +3,13 @@ import type { AuthorProfile, RecentMemoryContext } from '../../db/repository.js'
 
 export const EntryKindSchema = z.enum(['memoria', 'reflexion', 'hito', 'idea']);
 export const EntryRelationSchema = z.enum(['nueva', 'complemento', 'repeticion']);
+export const MessageIntentSchema = z.enum([
+  'relato',
+  'respuesta',
+  'correccion',
+  'desahogo',
+  'instruccion',
+]);
 
 export const ExtractedEntitiesSchema = z.object({
   personas: z.array(z.string().trim().min(1)).default([]),
@@ -10,14 +17,21 @@ export const ExtractedEntitiesSchema = z.object({
   epoca_aproximada: z.string().trim().min(1).nullable().default(null),
 });
 
+export const ContextCorrectionSchema = z.object({
+  old_value: z.string().trim().min(1),
+  new_value: z.string().trim().min(1),
+});
+
 export const AuthorProfileUpdatesSchema = z
   .object({
     preferred_name: z.string().trim().min(1).max(80).nullable().optional(),
     new_context_notes: z.array(z.string().trim().min(1).max(160)).default([]),
+    corrections: z.array(ContextCorrectionSchema).default([]),
   })
-  .default({ new_context_notes: [] });
+  .default({ new_context_notes: [], corrections: [] });
 
 export const BiographerAnalysisSchema = z.object({
+  intent: MessageIntentSchema.default('relato'),
   entry_kind: EntryKindSchema,
   entities: ExtractedEntitiesSchema,
   suggested_chapter_title: z.string().trim().min(1).max(120),

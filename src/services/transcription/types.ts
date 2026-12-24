@@ -3,6 +3,7 @@ export interface TranscriptionInput {
   mimeType: string;
   fileName?: string;
   languageHint?: string;
+  contextHints?: string[];
 }
 
 export interface TranscriptionResult {

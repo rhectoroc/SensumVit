@@ -95,11 +95,20 @@ export async function ingestMemory(
     audioMimeType = input.audio.mimeType;
     audioDurationSec = input.audio.durationSec ?? null;
 
+    const contextHints = Array.from(
+      new Set([
+        author.preferredName ?? author.displayName,
+        ...author.knownContext.personas_conocidas,
+        ...author.knownContext.lugares_frecuentes,
+      ]),
+    ).filter((v) => v.trim().length > 0);
+
     const transcription = await deps.transcriptionProvider.transcribe({
       audioBuffer: input.audio.buffer,
       mimeType: input.audio.mimeType,
       fileName: stored.fileName,
       languageHint: 'es',
+      contextHints,
     });
 
     transcriptText = transcription.text;
@@ -179,6 +188,7 @@ export async function ingestMemory(
       personas: analysis.entities.personas,
       lugares: analysis.entities.lugares,
       notasBiograficas: analysis.author_profile_updates?.new_context_notes ?? [],
+      corrections: analysis.author_profile_updates?.corrections ?? [],
     }),
   ]);
 

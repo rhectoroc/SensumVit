@@ -23,10 +23,12 @@ export class OpenAITranscriptionProvider implements TranscriptionProvider {
       { type: input.mimeType },
     );
 
+    const hints = input.contextHints?.filter((h) => h.trim().length > 0).slice(0, 30) ?? [];
     const response = await this.client.audio.transcriptions.create({
       file,
       model: this.model,
       ...(input.languageHint ? { language: input.languageHint } : {}),
+      ...(hints.length > 0 ? { prompt: hints.join(', ') } : {}),
       response_format: 'text',
     });
 

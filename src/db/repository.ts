@@ -62,11 +62,17 @@ export interface CreateEntryAnalysisInput {
   model: string;
 }
 
+export interface ContextCorrection {
+  old_value: string;
+  new_value: string;
+}
+
 export interface UpdateAuthorContextInput {
   preferredName?: string | null;
   personas?: string[];
   lugares?: string[];
   notasBiograficas?: string[];
+  corrections?: ContextCorrection[];
 }
 
 export interface ChapterSummary {
@@ -130,6 +136,27 @@ export function slugifyChapterTitle(title: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80) || 'sin-capitulo';
+}
+
+function applyCorrections(items: string[], corrections: ContextCorrection[] | undefined): string[] {
+  if (!corrections || corrections.length === 0) {
+    return items;
+  }
+  return items.map((item) => {
+    let updated = item;
+    for (const corr of corrections) {
+      const oldTrimmed = corr.old_value.trim();
+      const newTrimmed = corr.new_value.trim();
+      if (!oldTrimmed || !newTrimmed) continue;
+      if (updated.toLowerCase() === oldTrimmed.toLowerCase()) {
+        updated = newTrimmed;
+      } else if (updated.toLowerCase().includes(oldTrimmed.toLowerCase())) {
+        const escaped = oldTrimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        updated = updated.replace(new RegExp(escaped, 'gi'), newTrimmed);
+      }
+    }
+    return updated;
+  });
 }
 
 function mergeUniqueStrings(existing: string[], incoming: string[] | undefined, maxItems = 50): string[] {
@@ -481,15 +508,15 @@ export class DrizzleMemoryRepository implements MemoryRepository {
 
     const nextContext: AuthorKnownContext = {
       personas_conocidas: mergeUniqueStrings(
-        row.knownContext.personas_conocidas,
+        applyCorrections(row.knownContext.personas_conocidas, update.corrections),
         update.personas,
       ),
       lugares_frecuentes: mergeUniqueStrings(
-        row.knownContext.lugares_frecuentes,
+        applyCorrections(row.knownContext.lugares_frecuentes, update.corrections),
         update.lugares,
       ),
       notas_biograficas: mergeUniqueStrings(
-        row.knownContext.notas_biograficas,
+        applyCorrections(row.knownContext.notas_biograficas, update.corrections),
         update.notasBiograficas,
       ),
     };
