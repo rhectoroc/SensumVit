@@ -138,21 +138,32 @@ export async function ingestMemory(
   const entryText = transcriptText ?? rawText ?? '';
   const [existingChapters, recentMemories] = await Promise.all([
     deps.repository.listChapterTitles(author.id),
-    deps.repository.listRecentMemories(author.id, 5),
+    deps.repository.listRecentMemories(author.id, 4),
   ]);
+
+  const relatedMemories = await deps.repository.searchRelatedMemories(
+    author.id,
+    entryText,
+    [rawEntry.id, ...recentMemories.map((m) => m.rawEntryId)],
+    4,
+  );
 
   const biographerResult = await deps.biographerProvider.analyze({
     entryText,
     author,
     existingChapters,
     recentMemories,
+    relatedMemories,
     inputType,
   });
 
   const { analysis } = biographerResult;
-  const recentIds = new Set(recentMemories.map((m) => m.rawEntryId));
+  const knownIds = new Set([
+    ...recentMemories.map((m) => m.rawEntryId),
+    ...relatedMemories.map((m) => m.rawEntryId),
+  ]);
   const validRelatedId =
-    analysis.related_entry_id && recentIds.has(analysis.related_entry_id)
+    analysis.related_entry_id && knownIds.has(analysis.related_entry_id)
       ? analysis.related_entry_id
       : null;
   const relationType = validRelatedId ? analysis.relation_type : 'nueva';
@@ -185,6 +196,7 @@ export async function ingestMemory(
     }),
     deps.repository.updateAuthorContext(author.id, {
       preferredName: analysis.author_profile_updates?.preferred_name ?? undefined,
+      bioSummary: analysis.author_profile_updates?.bio_summary_update ?? undefined,
       personas: analysis.entities.personas,
       lugares: analysis.entities.lugares,
       notasBiograficas: analysis.author_profile_updates?.new_context_notes ?? [],

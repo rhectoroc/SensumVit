@@ -25,6 +25,7 @@ export const ContextCorrectionSchema = z.object({
 export const AuthorProfileUpdatesSchema = z
   .object({
     preferred_name: z.string().trim().min(1).max(80).nullable().optional(),
+    bio_summary_update: z.string().trim().min(1).max(700).nullable().optional(),
     new_context_notes: z.array(z.string().trim().min(1).max(160)).default([]),
     corrections: z.array(ContextCorrectionSchema).default([]),
   })
@@ -50,6 +51,7 @@ export interface BiographerInput {
   author: Pick<AuthorProfile, 'displayName' | 'preferredName' | 'bioSummary' | 'knownContext'>;
   existingChapters: string[];
   recentMemories: RecentMemoryContext[];
+  relatedMemories?: RecentMemoryContext[];
   inputType: 'voice' | 'text';
 }
 

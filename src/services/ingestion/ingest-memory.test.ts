@@ -111,6 +111,9 @@ function createInMemoryRepo() {
           };
         });
     },
+    async searchRelatedMemories() {
+      return [];
+    },
     async updateAuthorContext(_authorId, update) {
       authorUpdates.push(update);
     },

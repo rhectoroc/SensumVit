@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { extractSearchKeywords } from '../../db/repository.js';
 import { parseBiographerJson } from './gemini-provider.js';
 import { buildBiographerUserPrompt } from './prompt.js';
 
@@ -51,6 +52,18 @@ describe('Biographer JSON parsing & prompt', () => {
     expect(parsed.author_profile_updates.corrections).toEqual([
       { old_value: 'Héctor Rafael Ollarve', new_value: 'Héctor Rafael Ollarves' },
     ]);
+  });
+
+  it('extracts meaningful Spanish keywords while filtering stopwords', () => {
+    const keywords = extractSearchKeywords(
+      'Cuando fuimos con mi papá Héctor a Caracas en verano para comer empanadas',
+    );
+    expect(keywords).toContain('fuimos');
+    expect(keywords).toContain('hector');
+    expect(keywords).toContain('caracas');
+    expect(keywords).toContain('empanadas');
+    expect(keywords).not.toContain('cuando');
+    expect(keywords).not.toContain('para');
   });
 
   it('rejects invalid entry_kind values', () => {

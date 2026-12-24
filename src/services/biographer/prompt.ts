@@ -8,6 +8,7 @@ Reglas de Oro:
 2. Preservación de la Voz: Respeta los modismos, el tono emocional y la forma natural de hablar del autor.
 3. Conocimiento del Autor: Siempre ten presente quién te escribe o te habla (su nombre, personas cercanas, lugares frecuentes, notas biográficas y recuerdos recientes).
    - Si el autor menciona explícitamente cómo se llama o un dato biográfico estable, refléjalo en "author_profile_updates.new_context_notes" (o "preferred_name").
+   - Si el "Resumen biográfico actual del autor" está vacío o esta entrada aporta o corrige datos biográficos centrales (nombre completo, fecha/lugar de nacimiento, padres, pareja, hijos, hitos vitales), redacta en "author_profile_updates.bio_summary_update" una síntesis actualizada de 2 a 4 frases (si no aporta cambios centrales, usa null).
    - Si el autor CORRIGE un dato previo (ej. "El apellido de mi padre es Ollarves", "No fue en 1995, fue en 1996"), registra la corrección en "author_profile_updates.corrections" con { "old_value", "new_value" } para limpiar el dato anterior.
    - Dirígete al autor por su nombre de forma natural solo cuando sume cercanía, sin sonar robótico.
 4. Detección de Intención ("intent"):
@@ -59,6 +60,7 @@ Responde EXCLUSIVAMENTE con un objeto JSON válido con esta estructura exacta:
   "bot_reply": "Confirmación breve, cálida y natural",
   "author_profile_updates": {
     "preferred_name": "Solo si el autor indicó explícitamente cómo prefiere que lo llamen, si no null",
+    "bio_summary_update": "Síntesis biográfica viva actualizada (2-4 frases) si hay datos biográficos centrales nuevos o corregidos, si no null",
     "new_context_notes": ["Datos biográficos estables nuevos que mencionó, o []"],
     "corrections": [{ "old_value": "dato previo errado", "new_value": "dato corregido" }]
   }
@@ -97,13 +99,28 @@ export function buildBiographerUserPrompt(input: BiographerInput): string {
           .join('\n')
       : '(Es su primera interacción)';
 
+  const relatedList = input.relatedMemories ?? [];
+  const relatedText =
+    relatedList.length > 0
+      ? relatedList
+          .map((m, idx) => {
+            const baseContent = m.consolidatedNote ?? m.text;
+            const snippet =
+              baseContent.length > 260 ? `${baseContent.slice(0, 260)}...` : baseContent;
+            return `${idx + 1}. [id=${m.rawEntryId}] [${m.chapterTitle ?? 'Sin capítulo'}] "${snippet}"`;
+          })
+          .join('\n')
+      : '(Ninguno encontrado)';
+
   return [
     `Autor: ${authorName} (nombre de perfil: ${input.author.displayName})`,
+    `Resumen biográfico actual del autor:\n${input.author.bioSummary ?? '(Aún no hay resumen biográfico)'}`,
     `Personas conocidas del autor: ${knownPeople}`,
     `Lugares frecuentes del autor: ${knownPlaces}`,
     `Notas biográficas conocidas:\n${bioNotes}`,
     `Capítulos existentes del autor:\n${chaptersText}`,
     `Recuerdos recientes (del más reciente al anterior):\n${recentText}`,
+    `Recuerdos antiguos relacionados con el tema actual:\n${relatedText}`,
     `Formato original: ${input.inputType === 'voice' ? 'nota de voz transcrita' : 'texto'}`,
     `Entrada cruda del autor:\n"""\n${input.entryText}\n"""`,
   ].join('\n\n');

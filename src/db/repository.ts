@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, max, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, max, notInArray, or, sql } from 'drizzle-orm';
 import type { Database } from './index.js';
 import {
   authors,
@@ -69,6 +69,7 @@ export interface ContextCorrection {
 
 export interface UpdateAuthorContextInput {
   preferredName?: string | null;
+  bioSummary?: string | null;
   personas?: string[];
   lugares?: string[];
   notasBiograficas?: string[];
@@ -125,6 +126,12 @@ export interface MemoryRepository {
   insertNarrativeDraft(input: CreateNarrativeDraftInput): Promise<NarrativeDraftRecord>;
   getLatestNarrativeDraft(chapterId: string): Promise<NarrativeDraftRecord | null>;
   listRecentMemories(authorId: string, limit?: number): Promise<RecentMemoryContext[]>;
+  searchRelatedMemories(
+    authorId: string,
+    queryText: string,
+    excludeRawEntryIds: string[],
+    limit?: number,
+  ): Promise<RecentMemoryContext[]>;
   updateAuthorContext(authorId: string, update: UpdateAuthorContextInput): Promise<void>;
 }
 
@@ -157,6 +164,25 @@ function applyCorrections(items: string[], corrections: ContextCorrection[] | un
     }
     return updated;
   });
+}
+
+const SPANISH_STOPWORDS = new Set([
+  'para', 'como', 'pero', 'cuando', 'donde', 'sobre', 'entre', 'porque',
+  'tiene', 'habia', 'tenia', 'esta', 'esto', 'estos', 'estas', 'ellos',
+  'ellas', 'nosotros', 'ustedes', 'tambien', 'siempre', 'nunca', 'mucho',
+  'poco', 'todo', 'toda', 'todos', 'todas', 'desde', 'hasta', 'hacia',
+  'algo', 'alguien', 'ninguno', 'bueno', 'buena', 'hola', 'gracias',
+]);
+
+export function extractSearchKeywords(text: string, maxKeywords = 8): string[] {
+  const words = text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !SPANISH_STOPWORDS.has(w));
+
+  return Array.from(new Set(words)).slice(0, maxKeywords);
 }
 
 function mergeUniqueStrings(existing: string[], incoming: string[] | undefined, maxItems = 50): string[] {
@@ -488,6 +514,64 @@ export class DrizzleMemoryRepository implements MemoryRepository {
     }));
   }
 
+  async searchRelatedMemories(
+    authorId: string,
+    queryText: string,
+    excludeRawEntryIds: string[],
+    limit = 4,
+  ): Promise<RecentMemoryContext[]> {
+    const keywords = extractSearchKeywords(queryText);
+    if (keywords.length === 0) {
+      return [];
+    }
+
+    const keywordConditions = keywords.map((kw) => {
+      const pattern = `%${kw}%`;
+      return or(
+        sql`coalesce(${rawEntries.rawText}, '') ILIKE ${pattern}`,
+        sql`coalesce(${rawEntries.transcriptText}, '') ILIKE ${pattern}`,
+        sql`coalesce(${entryAnalyses.consolidatedNote}, '') ILIKE ${pattern}`,
+        sql`coalesce(${entryAnalyses.entities}::text, '') ILIKE ${pattern}`,
+      );
+    });
+
+    const baseConditions = [
+      eq(rawEntries.authorId, authorId),
+      or(...keywordConditions),
+    ];
+
+    if (excludeRawEntryIds.length > 0) {
+      baseConditions.push(notInArray(rawEntries.id, excludeRawEntryIds));
+    }
+
+    const rows = await this.db
+      .select({
+        rawEntryId: rawEntries.id,
+        rawText: rawEntries.rawText,
+        transcriptText: rawEntries.transcriptText,
+        capturedAt: rawEntries.capturedAt,
+        entryKind: entryAnalyses.entryKind,
+        suggestedChapterTitle: entryAnalyses.suggestedChapterTitle,
+        consolidatedNote: entryAnalyses.consolidatedNote,
+        followUpQuestion: entryAnalyses.followUpQuestion,
+      })
+      .from(rawEntries)
+      .leftJoin(entryAnalyses, eq(entryAnalyses.rawEntryId, rawEntries.id))
+      .where(and(...baseConditions))
+      .orderBy(desc(rawEntries.capturedAt))
+      .limit(limit);
+
+    return rows.map((r) => ({
+      rawEntryId: r.rawEntryId,
+      text: r.transcriptText ?? r.rawText ?? '',
+      entryKind: r.entryKind ?? null,
+      chapterTitle: r.suggestedChapterTitle ?? null,
+      consolidatedNote: r.consolidatedNote ?? null,
+      followUpQuestion: r.followUpQuestion ?? null,
+      capturedAt: r.capturedAt,
+    }));
+  }
+
   async updateAuthorContext(
     authorId: string,
     update: UpdateAuthorContextInput,
@@ -495,6 +579,7 @@ export class DrizzleMemoryRepository implements MemoryRepository {
     const current = await this.db
       .select({
         preferredName: authors.preferredName,
+        bioSummary: authors.bioSummary,
         knownContext: authors.knownContext,
       })
       .from(authors)
@@ -526,6 +611,10 @@ export class DrizzleMemoryRepository implements MemoryRepository {
       .set({
         preferredName:
           update.preferredName !== undefined ? update.preferredName : row.preferredName,
+        bioSummary:
+          update.bioSummary !== undefined && update.bioSummary !== null
+            ? update.bioSummary
+            : row.bioSummary,
         knownContext: nextContext,
         updatedAt: new Date(),
       })
