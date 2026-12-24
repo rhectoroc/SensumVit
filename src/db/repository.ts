@@ -5,12 +5,29 @@ import {
   chapters,
   entryAnalyses,
   rawEntries,
+  type AuthorKnownContext,
   type ExtractedEntities,
 } from './schema.js';
 
 export type ChannelType = 'telegram' | 'whatsapp' | 'api';
 export type InputType = 'voice' | 'text';
 export type EntryKind = 'memoria' | 'reflexion' | 'hito' | 'idea';
+
+export interface AuthorProfile {
+  id: string;
+  displayName: string;
+  preferredName: string | null;
+  bioSummary: string | null;
+  knownContext: AuthorKnownContext;
+}
+
+export interface RecentMemoryContext {
+  text: string;
+  entryKind: EntryKind | null;
+  chapterTitle: string | null;
+  followUpQuestion: string | null;
+  capturedAt: Date;
+}
 
 export interface CreateRawEntryInput {
   authorId: string;
@@ -38,13 +55,23 @@ export interface CreateEntryAnalysisInput {
   model: string;
 }
 
+export interface UpdateAuthorContextInput {
+  preferredName?: string | null;
+  personas?: string[];
+  lugares?: string[];
+  notasBiograficas?: string[];
+}
+
 export interface MemoryRepository {
-  findOrCreateAuthorByTelegram(chatId: string, displayName: string): Promise<{ id: string; displayName: string }>;
+  findOrCreateAuthorByTelegram(chatId: string, displayName: string): Promise<AuthorProfile>;
+  findAuthorByTelegram(chatId: string): Promise<AuthorProfile | null>;
   findRawEntryByChannelMessage(channel: ChannelType, channelMessageId: string): Promise<{ id: string } | null>;
   insertRawEntry(input: CreateRawEntryInput): Promise<{ id: string }>;
   findOrCreateChapter(authorId: string, title: string, eraLabel?: string | null): Promise<{ id: string; title: string }>;
   insertEntryAnalysis(input: CreateEntryAnalysisInput): Promise<{ id: string }>;
   listChapterTitles(authorId: string): Promise<string[]>;
+  listRecentMemories(authorId: string, limit?: number): Promise<RecentMemoryContext[]>;
+  updateAuthorContext(authorId: string, update: UpdateAuthorContextInput): Promise<void>;
 }
 
 export function slugifyChapterTitle(title: string): string {
@@ -57,21 +84,48 @@ export function slugifyChapterTitle(title: string): string {
     .slice(0, 80) || 'sin-capitulo';
 }
 
+function mergeUniqueStrings(existing: string[], incoming: string[] | undefined, maxItems = 50): string[] {
+  if (!incoming || incoming.length === 0) {
+    return existing;
+  }
+  const seen = new Set(existing.map((s) => s.toLowerCase()));
+  const merged = [...existing];
+  for (const item of incoming) {
+    const trimmed = item.trim();
+    if (trimmed && !seen.has(trimmed.toLowerCase())) {
+      seen.add(trimmed.toLowerCase());
+      merged.push(trimmed);
+    }
+  }
+  return merged.slice(-maxItems);
+}
+
 export class DrizzleMemoryRepository implements MemoryRepository {
   constructor(private readonly db: Database) {}
 
-  async findOrCreateAuthorByTelegram(
-    chatId: string,
-    displayName: string,
-  ): Promise<{ id: string; displayName: string }> {
-    const existing = await this.db
-      .select({ id: authors.id, displayName: authors.displayName })
+  async findAuthorByTelegram(chatId: string): Promise<AuthorProfile | null> {
+    const rows = await this.db
+      .select({
+        id: authors.id,
+        displayName: authors.displayName,
+        preferredName: authors.preferredName,
+        bioSummary: authors.bioSummary,
+        knownContext: authors.knownContext,
+      })
       .from(authors)
       .where(eq(authors.telegramChatId, chatId))
       .limit(1);
 
-    if (existing[0]) {
-      return existing[0];
+    return rows[0] ?? null;
+  }
+
+  async findOrCreateAuthorByTelegram(
+    chatId: string,
+    displayName: string,
+  ): Promise<AuthorProfile> {
+    const existing = await this.findAuthorByTelegram(chatId);
+    if (existing) {
+      return existing;
     }
 
     const inserted = await this.db
@@ -80,7 +134,13 @@ export class DrizzleMemoryRepository implements MemoryRepository {
         displayName,
         telegramChatId: chatId,
       })
-      .returning({ id: authors.id, displayName: authors.displayName });
+      .returning({
+        id: authors.id,
+        displayName: authors.displayName,
+        preferredName: authors.preferredName,
+        bioSummary: authors.bioSummary,
+        knownContext: authors.knownContext,
+      });
 
     if (!inserted[0]) {
       throw new Error('Failed to create author');
@@ -201,5 +261,74 @@ export class DrizzleMemoryRepository implements MemoryRepository {
       .orderBy(desc(chapters.updatedAt));
 
     return rows.map((r) => r.title);
+  }
+
+  async listRecentMemories(authorId: string, limit = 5): Promise<RecentMemoryContext[]> {
+    const rows = await this.db
+      .select({
+        rawText: rawEntries.rawText,
+        transcriptText: rawEntries.transcriptText,
+        capturedAt: rawEntries.capturedAt,
+        entryKind: entryAnalyses.entryKind,
+        suggestedChapterTitle: entryAnalyses.suggestedChapterTitle,
+        followUpQuestion: entryAnalyses.followUpQuestion,
+      })
+      .from(rawEntries)
+      .leftJoin(entryAnalyses, eq(entryAnalyses.rawEntryId, rawEntries.id))
+      .where(eq(rawEntries.authorId, authorId))
+      .orderBy(desc(rawEntries.capturedAt))
+      .limit(limit);
+
+    return rows.map((r) => ({
+      text: r.transcriptText ?? r.rawText ?? '',
+      entryKind: r.entryKind ?? null,
+      chapterTitle: r.suggestedChapterTitle ?? null,
+      followUpQuestion: r.followUpQuestion ?? null,
+      capturedAt: r.capturedAt,
+    }));
+  }
+
+  async updateAuthorContext(
+    authorId: string,
+    update: UpdateAuthorContextInput,
+  ): Promise<void> {
+    const current = await this.db
+      .select({
+        preferredName: authors.preferredName,
+        knownContext: authors.knownContext,
+      })
+      .from(authors)
+      .where(eq(authors.id, authorId))
+      .limit(1);
+
+    const row = current[0];
+    if (!row) {
+      return;
+    }
+
+    const nextContext: AuthorKnownContext = {
+      personas_conocidas: mergeUniqueStrings(
+        row.knownContext.personas_conocidas,
+        update.personas,
+      ),
+      lugares_frecuentes: mergeUniqueStrings(
+        row.knownContext.lugares_frecuentes,
+        update.lugares,
+      ),
+      notas_biograficas: mergeUniqueStrings(
+        row.knownContext.notas_biograficas,
+        update.notasBiograficas,
+      ),
+    };
+
+    await this.db
+      .update(authors)
+      .set({
+        preferredName:
+          update.preferredName !== undefined ? update.preferredName : row.preferredName,
+        knownContext: nextContext,
+        updatedAt: new Date(),
+      })
+      .where(eq(authors.id, authorId));
   }
 }

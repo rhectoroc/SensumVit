@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type {
+  AuthorProfile,
   CreateEntryAnalysisInput,
   CreateRawEntryInput,
   MemoryRepository,
+  UpdateAuthorContextInput,
 } from '../../db/repository.js';
 import { ingestMemory } from './ingest-memory.js';
 
@@ -10,10 +12,29 @@ function createInMemoryRepo() {
   const rawEntries: Array<CreateRawEntryInput & { id: string }> = [];
   const analyses: Array<CreateEntryAnalysisInput & { id: string }> = [];
   const chapters: Array<{ id: string; authorId: string; title: string }> = [];
+  const authorUpdates: UpdateAuthorContextInput[] = [];
+  const authors = new Map<string, AuthorProfile>();
 
   const repo: MemoryRepository = {
+    async findAuthorByTelegram(chatId) {
+      return authors.get(chatId) ?? null;
+    },
     async findOrCreateAuthorByTelegram(chatId, displayName) {
-      return { id: `author-${chatId}`, displayName };
+      const existing = authors.get(chatId);
+      if (existing) return existing;
+      const created: AuthorProfile = {
+        id: `author-${chatId}`,
+        displayName,
+        preferredName: null,
+        bioSummary: null,
+        knownContext: {
+          personas_conocidas: [],
+          lugares_frecuentes: [],
+          notas_biograficas: [],
+        },
+      };
+      authors.set(chatId, created);
+      return created;
     },
     async findRawEntryByChannelMessage(channel, channelMessageId) {
       const found = rawEntries.find(
@@ -41,9 +62,15 @@ function createInMemoryRepo() {
     async listChapterTitles(authorId) {
       return chapters.filter((c) => c.authorId === authorId).map((c) => c.title);
     },
+    async listRecentMemories() {
+      return [];
+    },
+    async updateAuthorContext(_authorId, update) {
+      authorUpdates.push(update);
+    },
   };
 
-  return { repo, rawEntries, analyses, chapters };
+  return { repo, rawEntries, analyses, chapters, authorUpdates };
 }
 
 describe('ingestMemory pipeline', () => {
@@ -97,6 +124,10 @@ describe('ingestMemory pipeline', () => {
                 suggested_chapter_title: 'Tardes en bicicleta',
                 follow_up_question: '¿Con quién solías ir hasta el río?',
                 bot_reply: 'Guardé ese recuerdo de las tardes en bici tal como lo contaste.',
+                author_profile_updates: {
+                  preferred_name: null,
+                  new_context_notes: [],
+                },
               },
             };
           },

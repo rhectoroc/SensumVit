@@ -127,12 +127,16 @@ export async function ingestMemory(
   });
 
   const entryText = transcriptText ?? rawText ?? '';
-  const existingChapters = await deps.repository.listChapterTitles(author.id);
+  const [existingChapters, recentMemories] = await Promise.all([
+    deps.repository.listChapterTitles(author.id),
+    deps.repository.listRecentMemories(author.id, 5),
+  ]);
 
   const biographerResult = await deps.biographerProvider.analyze({
     entryText,
-    authorName: author.displayName,
+    author,
     existingChapters,
+    recentMemories,
     inputType,
   });
 
@@ -148,17 +152,25 @@ export async function ingestMemory(
     analysis.follow_up_question,
   );
 
-  await deps.repository.insertEntryAnalysis({
-    rawEntryId: rawEntry.id,
-    entryKind: analysis.entry_kind,
-    entities: analysis.entities,
-    suggestedChapterTitle: analysis.suggested_chapter_title,
-    chapterId: chapter.id,
-    followUpQuestion: analysis.follow_up_question,
-    botReply: replyText,
-    provider: biographerResult.provider,
-    model: biographerResult.model,
-  });
+  await Promise.all([
+    deps.repository.insertEntryAnalysis({
+      rawEntryId: rawEntry.id,
+      entryKind: analysis.entry_kind,
+      entities: analysis.entities,
+      suggestedChapterTitle: analysis.suggested_chapter_title,
+      chapterId: chapter.id,
+      followUpQuestion: analysis.follow_up_question,
+      botReply: replyText,
+      provider: biographerResult.provider,
+      model: biographerResult.model,
+    }),
+    deps.repository.updateAuthorContext(author.id, {
+      preferredName: analysis.author_profile_updates?.preferred_name ?? undefined,
+      personas: analysis.entities.personas,
+      lugares: analysis.entities.lugares,
+      notasBiograficas: analysis.author_profile_updates?.new_context_notes ?? [],
+    }),
+  ]);
 
   return {
     duplicate: false,

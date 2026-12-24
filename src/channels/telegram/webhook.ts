@@ -44,10 +44,13 @@ export function createTelegramRoutes(config: TelegramWebhookConfig): Hono {
     const authorDisplayName = resolveAuthorName(message);
 
     if (message.text?.startsWith('/start')) {
-      await config.telegramClient.sendMessage(
-        chatId,
-        'Hola, soy SensumVit. Envíame una nota de voz o un texto cuando quieras guardar un recuerdo, anécdota o reflexión.',
-      );
+      const existingAuthor = await config.ingestionDeps.repository.findAuthorByTelegram(chatId);
+      const greetingName = existingAuthor?.preferredName ?? existingAuthor?.displayName ?? authorDisplayName;
+      const greeting = existingAuthor
+        ? `¡Hola de nuevo, ${greetingName}! Qué gusto leerte. Cuéntame cuando quieras guardar otro recuerdo, anécdota o reflexión.`
+        : `Hola, ${greetingName}. Soy SensumVit, tu biógrafo personal. Envíame una nota de voz o un texto cuando quieras guardar un recuerdo, anécdota o reflexión.`;
+
+      await config.telegramClient.sendMessage(chatId, greeting);
       return c.json({ ok: true, command: 'start' });
     }
 

@@ -20,12 +20,25 @@ export interface ExtractedEntities {
   epoca_aproximada: string | null;
 }
 
+export interface AuthorKnownContext {
+  personas_conocidas: string[];
+  lugares_frecuentes: string[];
+  notas_biograficas: string[];
+}
+
 export const authors = pgTable('authors', {
   id: uuid('id').defaultRandom().primaryKey(),
   displayName: text('display_name').notNull(),
+  preferredName: text('preferred_name'),
+  bioSummary: text('bio_summary'),
+  knownContext: jsonb('known_context')
+    .$type<AuthorKnownContext>()
+    .default({ personas_conocidas: [], lugares_frecuentes: [], notas_biograficas: [] })
+    .notNull(),
   telegramChatId: text('telegram_chat_id').unique(),
   whatsappPhone: text('whatsapp_phone').unique(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 /**

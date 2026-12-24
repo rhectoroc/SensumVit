@@ -39,16 +39,37 @@ describe('Biographer JSON parsing & prompt', () => {
     expect(() => parseBiographerJson(raw)).toThrow();
   });
 
-  it('includes existing chapters in the user prompt for continuity', () => {
+  it('includes existing chapters, author context, and recent memories in the user prompt', () => {
     const prompt = buildBiographerUserPrompt({
       entryText: 'Hoy recordé mi primera bicicleta.',
-      authorName: 'Héctor',
+      author: {
+        displayName: 'Héctor',
+        preferredName: 'Tito',
+        bioSummary: null,
+        knownContext: {
+          personas_conocidas: ['Abuelo Mateo'],
+          lugares_frecuentes: ['Valencia'],
+          notas_biograficas: ['Nació en 1990'],
+        },
+      },
       existingChapters: ['Infancia en el barrio'],
+      recentMemories: [
+        {
+          text: 'El patio tenía un limonero enorme.',
+          entryKind: 'memoria',
+          chapterTitle: 'Infancia en el barrio',
+          followUpQuestion: '¿Quién plantó ese limonero?',
+          capturedAt: new Date('2026-12-23T19:00:00Z'),
+        },
+      ],
       inputType: 'text',
     });
 
-    expect(prompt).toContain('Autor: Héctor');
+    expect(prompt).toContain('Autor: Tito');
+    expect(prompt).toContain('Abuelo Mateo');
+    expect(prompt).toContain('Valencia');
     expect(prompt).toContain('- Infancia en el barrio');
+    expect(prompt).toContain('¿Quién plantó ese limonero?');
     expect(prompt).toContain('Hoy recordé mi primera bicicleta.');
   });
 });
