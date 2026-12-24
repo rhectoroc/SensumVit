@@ -141,6 +141,13 @@ export async function ingestMemory(
   });
 
   const { analysis } = biographerResult;
+  const recentIds = new Set(recentMemories.map((m) => m.rawEntryId));
+  const validRelatedId =
+    analysis.related_entry_id && recentIds.has(analysis.related_entry_id)
+      ? analysis.related_entry_id
+      : null;
+  const relationType = validRelatedId ? analysis.relation_type : 'nueva';
+
   const chapter = await deps.repository.findOrCreateChapter(
     author.id,
     analysis.suggested_chapter_title,
@@ -159,6 +166,9 @@ export async function ingestMemory(
       entities: analysis.entities,
       suggestedChapterTitle: analysis.suggested_chapter_title,
       chapterId: chapter.id,
+      relationType,
+      relatedRawEntryId: validRelatedId,
+      consolidatedNote: validRelatedId ? analysis.consolidated_note : null,
       followUpQuestion: analysis.follow_up_question,
       botReply: replyText,
       provider: biographerResult.provider,

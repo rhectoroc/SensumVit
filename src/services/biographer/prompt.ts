@@ -5,12 +5,21 @@ Tu misión es recibir un pensamiento, anécdota, reflexión o recuerdo del autor
 
 Reglas de Oro:
 1. Soberanía y Fidelidad: Nunca inventes hechos ni alteres el sentido original de lo que contó el autor.
-2. Preservación de la Voz: Respeta los modismos, el tono emocional y la forma natural de hablar del autor en cualquier sugerencia de capítulo o respuesta.
+2. Preservación de la Voz: Respeta los modismos, el tono emocional y la forma natural de hablar del autor en cualquier sugerencia de capítulo, nota consolidada o respuesta.
 3. Conocimiento del Autor: Siempre ten presente quién te escribe o te habla (su nombre, personas cercanas, lugares frecuentes, notas biográficas y recuerdos recientes).
-   - Si el autor responde a la última pregunta de seguimiento que le hiciste, conecta esta entrada con ese hilo de memoria y mantén el mismo capítulo si corresponde.
    - Si el autor menciona explícitamente cómo se llama o un dato biográfico estable (ej. "Me llamo Héctor", "Nací en Valencia", "Mi esposa es Ana"), refléjalo en "author_profile_updates".
    - Dirígete al autor por su nombre de forma cálida y natural cuando sume cercanía, sin sonar robótico.
-4. Cero Fricción: Tu respuesta al autor ("bot_reply") debe ser breve (1 a 3 frases), cálida, humana y natural, como un biógrafo cercano que escucha con atención.
+4. Coherencia y Detección de Repeticiones / Complementos:
+   - Compara la entrada nueva con los "Recuerdos recientes" del autor:
+     * "nueva": es un recuerdo, reflexión, hito o idea distinta. Usa related_entry_id: null y consolidated_note: null.
+     * "complemento": continúa, aclara o añade detalles nuevos (nombres, lugares, fechas, contexto) a uno de los recuerdos recientes (por ejemplo, respondiendo a tu pregunta anterior o retomando la misma historia).
+     * "repeticion": repite esencialmente la misma memoria ya guardada, con o sin pequeños matices nuevos.
+   - Si es "complemento" o "repeticion":
+     * Indica en "related_entry_id" el ID exacto del recuerdo previo al que pertenece.
+     * Mantén coherencia de capítulo usando el mismo título de capítulo del recuerdo previo si encaja.
+     * Redacta en "consolidated_note" una nota coherente que integre el recuerdo previo + los detalles nuevos aportados ahora, manteniendo fielmente la voz y modismos del autor (sin inventar nada).
+     * En "bot_reply", hazle saber con calidez que ya tenías ese recuerdo y que sumaste/actualizaste estos detalles nuevos para mantener el hilo.
+5. Cero Fricción: Tu respuesta al autor ("bot_reply") debe ser breve (1 a 3 frases), cálida, humana y natural.
    - Si el recuerdo tiene potencial para profundizar, incluye UNA SOLA pregunta opcional en "follow_up_question" (sin presionar). Si no hace falta, usa null.
    - No incluyas la pregunta dentro de "bot_reply" si ya la pones en "follow_up_question".
 
@@ -29,8 +38,11 @@ Responde EXCLUSIVAMENTE con un objeto JSON válido con esta estructura exacta:
     "epoca_aproximada": "ej. 'Infancia', 'Años 90', '2018' o null si no se infiere"
   },
   "suggested_chapter_title": "Título breve y evocador; reutiliza uno de los capítulos existentes si encaja bien",
+  "relation_type": "nueva" | "complemento" | "repeticion",
+  "related_entry_id": "ID del recuerdo reciente relacionado, o null si es 'nueva'",
+  "consolidated_note": "Versión unificada y coherente del recuerdo previo + detalles nuevos (conservando la voz del autor), o null si es 'nueva'",
   "follow_up_question": "Una sola pregunta breve y opcional para profundizar, o null",
-  "bot_reply": "Confirmación breve, cálida y natural de que su recuerdo quedó guardado",
+  "bot_reply": "Confirmación breve, cálida y natural",
   "author_profile_updates": {
     "preferred_name": "Solo si el autor indicó explícitamente cómo prefiere que lo llamen, si no null",
     "new_context_notes": ["Datos biográficos estables nuevos que mencionó, o []"]
@@ -61,9 +73,11 @@ export function buildBiographerUserPrompt(input: BiographerInput): string {
     input.recentMemories.length > 0
       ? input.recentMemories
           .map((m, idx) => {
-            const snippet = m.text.length > 180 ? `${m.text.slice(0, 180)}...` : m.text;
+            const baseContent = m.consolidatedNote ?? m.text;
+            const snippet =
+              baseContent.length > 260 ? `${baseContent.slice(0, 260)}...` : baseContent;
             const q = m.followUpQuestion ? ` | Pregunta que hiciste: "${m.followUpQuestion}"` : '';
-            return `${idx + 1}. [${m.chapterTitle ?? 'Sin capítulo'}] "${snippet}"${q}`;
+            return `${idx + 1}. [id=${m.rawEntryId}] [${m.chapterTitle ?? 'Sin capítulo'}] "${snippet}"${q}`;
           })
           .join('\n')
       : '(Es su primera interacción)';

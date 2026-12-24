@@ -55,9 +55,11 @@ describe('Biographer JSON parsing & prompt', () => {
       existingChapters: ['Infancia en el barrio'],
       recentMemories: [
         {
+          rawEntryId: 'raw-prev-1',
           text: 'El patio tenía un limonero enorme.',
           entryKind: 'memoria',
           chapterTitle: 'Infancia en el barrio',
+          consolidatedNote: null,
           followUpQuestion: '¿Quién plantó ese limonero?',
           capturedAt: new Date('2026-12-23T19:00:00Z'),
         },
@@ -68,6 +70,7 @@ describe('Biographer JSON parsing & prompt', () => {
     expect(prompt).toContain('Autor: Tito');
     expect(prompt).toContain('Abuelo Mateo');
     expect(prompt).toContain('Valencia');
+    expect(prompt).toContain('[id=raw-prev-1]');
     expect(prompt).toContain('- Infancia en el barrio');
     expect(prompt).toContain('¿Quién plantó ese limonero?');
     expect(prompt).toContain('Hoy recordé mi primera bicicleta.');

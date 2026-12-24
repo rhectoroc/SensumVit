@@ -62,8 +62,21 @@ function createInMemoryRepo() {
     async listChapterTitles(authorId) {
       return chapters.filter((c) => c.authorId === authorId).map((c) => c.title);
     },
-    async listRecentMemories() {
-      return [];
+    async listRecentMemories(authorId) {
+      return rawEntries
+        .filter((e) => e.authorId === authorId)
+        .map((e) => {
+          const analysis = analyses.find((a) => a.rawEntryId === e.id);
+          return {
+            rawEntryId: e.id,
+            text: e.transcriptText ?? e.rawText ?? '',
+            entryKind: analysis?.entryKind ?? null,
+            chapterTitle: analysis?.suggestedChapterTitle ?? null,
+            consolidatedNote: analysis?.consolidatedNote ?? null,
+            followUpQuestion: analysis?.followUpQuestion ?? null,
+            capturedAt: e.capturedAt,
+          };
+        });
     },
     async updateAuthorContext(_authorId, update) {
       authorUpdates.push(update);
@@ -122,6 +135,9 @@ describe('ingestMemory pipeline', () => {
                   epoca_aproximada: 'Infancia',
                 },
                 suggested_chapter_title: 'Tardes en bicicleta',
+                relation_type: 'nueva',
+                related_entry_id: null,
+                consolidated_note: null,
                 follow_up_question: '¿Con quién solías ir hasta el río?',
                 bot_reply: 'Guardé ese recuerdo de las tardes en bici tal como lo contaste.',
                 author_profile_updates: {
@@ -188,5 +204,73 @@ describe('ingestMemory pipeline', () => {
 
     expect(result.duplicate).toBe(true);
     expect(rawEntries).toHaveLength(1);
+  });
+
+  it('links and consolidates a complementary memory without modifying raw_entries', async () => {
+    const { repo, rawEntries, analyses } = createInMemoryRepo();
+    await repo.findOrCreateAuthorByTelegram('100', 'Héctor');
+    const first = await repo.insertRawEntry({
+      authorId: 'author-100',
+      channel: 'telegram',
+      channelMessageId: '100:10',
+      inputType: 'text',
+      rawText: 'Íbamos en bici al río por las tardes.',
+      capturedAt: new Date('2026-12-23T19:00:00Z'),
+    });
+
+    await ingestMemory(
+      {
+        channel: 'telegram',
+        channelMessageId: '100:11',
+        authorChannelId: '100',
+        authorDisplayName: 'Héctor',
+        capturedAt: new Date('2026-12-23T19:05:00Z'),
+        text: 'Se me olvidó decir que siempre iba con mi primo Luis.',
+      },
+      {
+        repository: repo,
+        audioStorageDir: './tmp-test-audio',
+        transcriptionProvider: {
+          name: 'gemini',
+          async transcribe() {
+            throw new Error('unused');
+          },
+        },
+        biographerProvider: {
+          name: 'gemini',
+          async analyze() {
+            return {
+              provider: 'gemini',
+              model: 'gemini-4-hydrogen',
+              analysis: {
+                entry_kind: 'memoria',
+                entities: {
+                  personas: ['Luis'],
+                  lugares: ['el río'],
+                  epoca_aproximada: 'Infancia',
+                },
+                suggested_chapter_title: 'Tardes en bicicleta',
+                relation_type: 'complemento',
+                related_entry_id: first.id,
+                consolidated_note:
+                  'Íbamos en bici al río por las tardes, siempre acompañado de mi primo Luis.',
+                follow_up_question: null,
+                bot_reply: 'Ya tenía ese recuerdo del río; sumé que ibas con tu primo Luis.',
+                author_profile_updates: {
+                  preferred_name: null,
+                  new_context_notes: [],
+                },
+              },
+            };
+          },
+        },
+      },
+    );
+
+    expect(rawEntries).toHaveLength(2);
+    expect(rawEntries[0]?.rawText).toBe('Íbamos en bici al río por las tardes.');
+    expect(analyses[0]?.relationType).toBe('complemento');
+    expect(analyses[0]?.relatedRawEntryId).toBe(first.id);
+    expect(analyses[0]?.consolidatedNote).toContain('primo Luis');
   });
 });

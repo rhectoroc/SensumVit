@@ -12,6 +12,7 @@ import {
 export type ChannelType = 'telegram' | 'whatsapp' | 'api';
 export type InputType = 'voice' | 'text';
 export type EntryKind = 'memoria' | 'reflexion' | 'hito' | 'idea';
+export type EntryRelationType = 'nueva' | 'complemento' | 'repeticion';
 
 export interface AuthorProfile {
   id: string;
@@ -22,9 +23,11 @@ export interface AuthorProfile {
 }
 
 export interface RecentMemoryContext {
+  rawEntryId: string;
   text: string;
   entryKind: EntryKind | null;
   chapterTitle: string | null;
+  consolidatedNote: string | null;
   followUpQuestion: string | null;
   capturedAt: Date;
 }
@@ -49,6 +52,9 @@ export interface CreateEntryAnalysisInput {
   entities: ExtractedEntities;
   suggestedChapterTitle: string;
   chapterId?: string | null;
+  relationType: EntryRelationType;
+  relatedRawEntryId?: string | null;
+  consolidatedNote?: string | null;
   followUpQuestion?: string | null;
   botReply: string;
   provider: string;
@@ -239,6 +245,9 @@ export class DrizzleMemoryRepository implements MemoryRepository {
         entities: input.entities,
         suggestedChapterTitle: input.suggestedChapterTitle,
         chapterId: input.chapterId ?? null,
+        relationType: input.relationType,
+        relatedRawEntryId: input.relatedRawEntryId ?? null,
+        consolidatedNote: input.consolidatedNote ?? null,
         followUpQuestion: input.followUpQuestion ?? null,
         botReply: input.botReply,
         provider: input.provider,
@@ -266,11 +275,13 @@ export class DrizzleMemoryRepository implements MemoryRepository {
   async listRecentMemories(authorId: string, limit = 5): Promise<RecentMemoryContext[]> {
     const rows = await this.db
       .select({
+        rawEntryId: rawEntries.id,
         rawText: rawEntries.rawText,
         transcriptText: rawEntries.transcriptText,
         capturedAt: rawEntries.capturedAt,
         entryKind: entryAnalyses.entryKind,
         suggestedChapterTitle: entryAnalyses.suggestedChapterTitle,
+        consolidatedNote: entryAnalyses.consolidatedNote,
         followUpQuestion: entryAnalyses.followUpQuestion,
       })
       .from(rawEntries)
@@ -280,9 +291,11 @@ export class DrizzleMemoryRepository implements MemoryRepository {
       .limit(limit);
 
     return rows.map((r) => ({
+      rawEntryId: r.rawEntryId,
       text: r.transcriptText ?? r.rawText ?? '',
       entryKind: r.entryKind ?? null,
       chapterTitle: r.suggestedChapterTitle ?? null,
+      consolidatedNote: r.consolidatedNote ?? null,
       followUpQuestion: r.followUpQuestion ?? null,
       capturedAt: r.capturedAt,
     }));

@@ -12,6 +12,7 @@ import {
 export const channelEnum = pgEnum('channel', ['telegram', 'whatsapp', 'api']);
 export const inputTypeEnum = pgEnum('input_type', ['voice', 'text']);
 export const entryKindEnum = pgEnum('entry_kind', ['memoria', 'reflexion', 'hito', 'idea']);
+export const entryRelationEnum = pgEnum('entry_relation', ['nueva', 'complemento', 'repeticion']);
 export const draftStatusEnum = pgEnum('draft_status', ['draft', 'reviewed', 'published']);
 
 export interface ExtractedEntities {
@@ -101,6 +102,9 @@ export const entryAnalyses = pgTable('entry_analyses', {
   entities: jsonb('entities').$type<ExtractedEntities>().notNull(),
   suggestedChapterTitle: text('suggested_chapter_title').notNull(),
   chapterId: uuid('chapter_id').references(() => chapters.id, { onDelete: 'set null' }),
+  relationType: entryRelationEnum('relation_type').default('nueva').notNull(),
+  relatedRawEntryId: uuid('related_raw_entry_id'),
+  consolidatedNote: text('consolidated_note'),
   followUpQuestion: text('follow_up_question'),
   botReply: text('bot_reply').notNull(),
   provider: text('provider').notNull(),
