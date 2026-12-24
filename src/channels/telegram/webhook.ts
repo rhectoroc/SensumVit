@@ -1,5 +1,9 @@
 import { Hono } from 'hono';
 import {
+  compileChapter,
+  type ChapterCompilerProvider,
+} from '../../services/compiler/index.js';
+import {
   ingestMemory,
   type IngestionDeps,
 } from '../../services/ingestion/ingest-memory.js';
@@ -9,6 +13,30 @@ export interface TelegramWebhookConfig {
   webhookSecret?: string;
   telegramClient: TelegramClient;
   ingestionDeps: IngestionDeps;
+  compilerProvider?: ChapterCompilerProvider;
+}
+
+function splitTelegramText(text: string, maxLen = 3800): string[] {
+  if (text.length <= maxLen) {
+    return [text];
+  }
+  const chunks: string[] = [];
+  let remaining = text;
+  while (remaining.length > maxLen) {
+    let splitIdx = remaining.lastIndexOf('\n\n', maxLen);
+    if (splitIdx < maxLen * 0.4) {
+      splitIdx = remaining.lastIndexOf('\n', maxLen);
+    }
+    if (splitIdx < maxLen * 0.4) {
+      splitIdx = maxLen;
+    }
+    chunks.push(remaining.slice(0, splitIdx).trim());
+    remaining = remaining.slice(splitIdx).trim();
+  }
+  if (remaining.length > 0) {
+    chunks.push(remaining);
+  }
+  return chunks;
 }
 
 function resolveAuthorName(message: TelegramMessage): string {
@@ -52,6 +80,82 @@ export function createTelegramRoutes(config: TelegramWebhookConfig): Hono {
 
       await config.telegramClient.sendMessage(chatId, greeting);
       return c.json({ ok: true, command: 'start' });
+    }
+
+    if (message.text?.startsWith('/capitulos')) {
+      const author = await config.ingestionDeps.repository.findAuthorByTelegram(chatId);
+      if (!author) {
+        await config.telegramClient.sendMessage(
+          chatId,
+          'Todavía no tengo recuerdos tuyos. Envíame tu primera anécdota o nota de voz.',
+        );
+        return c.json({ ok: true, command: 'capitulos' });
+      }
+
+      const chapters = await config.ingestionDeps.repository.listChaptersWithCounts(author.id);
+      if (chapters.length === 0) {
+        await config.telegramClient.sendMessage(
+          chatId,
+          'Aún no hay capítulos formados. Cuando me cuentes algunos recuerdos irán apareciendo aquí.',
+        );
+        return c.json({ ok: true, command: 'capitulos' });
+      }
+
+      const listText = chapters
+        .map((ch, idx) => `${idx + 1}. ${ch.title} (${ch.entryCount} ${ch.entryCount === 1 ? 'recuerdo' : 'recuerdos'})`)
+        .join('\n');
+
+      await config.telegramClient.sendMessage(
+        chatId,
+        `Tus capítulos hasta ahora:\n\n${listText}\n\nEscribe /compilar seguido del nombre del capítulo para leer su borrador.`,
+      );
+      return c.json({ ok: true, command: 'capitulos' });
+    }
+
+    if (message.text?.startsWith('/compilar')) {
+      if (!config.compilerProvider) {
+        await config.telegramClient.sendMessage(
+          chatId,
+          'El compilador de capítulos no está habilitado en este servidor.',
+        );
+        return c.json({ ok: true, command: 'compilar' });
+      }
+
+      const author = await config.ingestionDeps.repository.findAuthorByTelegram(chatId);
+      if (!author) {
+        await config.telegramClient.sendMessage(
+          chatId,
+          'Aún no tienes recuerdos guardados para compilar.',
+        );
+        return c.json({ ok: true, command: 'compilar' });
+      }
+
+      const chapterQuery = message.text.replace(/^\/compilar(@\S+)?\s*/i, '').trim() || undefined;
+      const result = await compileChapter(
+        { author, chapterQuery },
+        {
+          repository: config.ingestionDeps.repository,
+          compilerProvider: config.compilerProvider,
+        },
+      );
+
+      if (!result.found || !result.draft) {
+        await config.telegramClient.sendMessage(chatId, result.message);
+        return c.json({ ok: true, command: 'compilar', found: false });
+      }
+
+      const header = `📖 ${result.draft.title} (borrador v${result.draft.version})\n\n`;
+      const parts = splitTelegramText(`${header}${result.draft.content}`);
+      for (const part of parts) {
+        await config.telegramClient.sendMessage(chatId, part);
+      }
+
+      return c.json({
+        ok: true,
+        command: 'compilar',
+        draftId: result.draft.id,
+        version: result.draft.version,
+      });
     }
 
     if (message.voice || message.audio) {

@@ -1,9 +1,10 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, max, sql } from 'drizzle-orm';
 import type { Database } from './index.js';
 import {
   authors,
   chapters,
   entryAnalyses,
+  narrativeDrafts,
   rawEntries,
   type AuthorKnownContext,
   type ExtractedEntities,
@@ -68,6 +69,42 @@ export interface UpdateAuthorContextInput {
   notasBiograficas?: string[];
 }
 
+export interface ChapterSummary {
+  id: string;
+  slug: string;
+  title: string;
+  eraLabel: string | null;
+  entryCount: number;
+  updatedAt: Date;
+}
+
+export interface ChapterEntryForCompilation {
+  rawEntryId: string;
+  text: string;
+  consolidatedNote: string | null;
+  entryKind: EntryKind;
+  relatedRawEntryId: string | null;
+  capturedAt: Date;
+}
+
+export interface NarrativeDraftRecord {
+  id: string;
+  chapterId: string;
+  version: number;
+  title: string;
+  content: string;
+  sourceEntryIds: string[];
+  status: 'draft' | 'reviewed' | 'published';
+  createdAt: Date;
+}
+
+export interface CreateNarrativeDraftInput {
+  chapterId: string;
+  title: string;
+  content: string;
+  sourceEntryIds: string[];
+}
+
 export interface MemoryRepository {
   findOrCreateAuthorByTelegram(chatId: string, displayName: string): Promise<AuthorProfile>;
   findAuthorByTelegram(chatId: string): Promise<AuthorProfile | null>;
@@ -76,6 +113,11 @@ export interface MemoryRepository {
   findOrCreateChapter(authorId: string, title: string, eraLabel?: string | null): Promise<{ id: string; title: string }>;
   insertEntryAnalysis(input: CreateEntryAnalysisInput): Promise<{ id: string }>;
   listChapterTitles(authorId: string): Promise<string[]>;
+  listChaptersWithCounts(authorId: string): Promise<ChapterSummary[]>;
+  findChapterByTitleOrSlug(authorId: string, query?: string): Promise<ChapterSummary | null>;
+  listChapterEntriesForCompilation(chapterId: string): Promise<ChapterEntryForCompilation[]>;
+  insertNarrativeDraft(input: CreateNarrativeDraftInput): Promise<NarrativeDraftRecord>;
+  getLatestNarrativeDraft(chapterId: string): Promise<NarrativeDraftRecord | null>;
   listRecentMemories(authorId: string, limit?: number): Promise<RecentMemoryContext[]>;
   updateAuthorContext(authorId: string, update: UpdateAuthorContextInput): Promise<void>;
 }
@@ -270,6 +312,124 @@ export class DrizzleMemoryRepository implements MemoryRepository {
       .orderBy(desc(chapters.updatedAt));
 
     return rows.map((r) => r.title);
+  }
+
+  async listChaptersWithCounts(authorId: string): Promise<ChapterSummary[]> {
+    const rows = await this.db
+      .select({
+        id: chapters.id,
+        slug: chapters.slug,
+        title: chapters.title,
+        eraLabel: chapters.eraLabel,
+        updatedAt: chapters.updatedAt,
+        entryCount: sql<number>`count(${entryAnalyses.id})::int`,
+      })
+      .from(chapters)
+      .leftJoin(entryAnalyses, eq(entryAnalyses.chapterId, chapters.id))
+      .where(eq(chapters.authorId, authorId))
+      .groupBy(chapters.id)
+      .orderBy(desc(chapters.updatedAt));
+
+    return rows;
+  }
+
+  async findChapterByTitleOrSlug(
+    authorId: string,
+    query?: string,
+  ): Promise<ChapterSummary | null> {
+    const all = await this.listChaptersWithCounts(authorId);
+    if (all.length === 0) {
+      return null;
+    }
+
+    if (!query || !query.trim()) {
+      return all[0] ?? null;
+    }
+
+    const normalized = slugifyChapterTitle(query);
+    const exact = all.find(
+      (c) => c.slug === normalized || c.title.toLowerCase() === query.trim().toLowerCase(),
+    );
+    if (exact) {
+      return exact;
+    }
+
+    const partial = all.find(
+      (c) =>
+        c.slug.includes(normalized) ||
+        c.title.toLowerCase().includes(query.trim().toLowerCase()),
+    );
+    return partial ?? null;
+  }
+
+  async listChapterEntriesForCompilation(
+    chapterId: string,
+  ): Promise<ChapterEntryForCompilation[]> {
+    const rows = await this.db
+      .select({
+        rawEntryId: rawEntries.id,
+        rawText: rawEntries.rawText,
+        transcriptText: rawEntries.transcriptText,
+        consolidatedNote: entryAnalyses.consolidatedNote,
+        entryKind: entryAnalyses.entryKind,
+        relatedRawEntryId: entryAnalyses.relatedRawEntryId,
+        capturedAt: rawEntries.capturedAt,
+      })
+      .from(entryAnalyses)
+      .innerJoin(rawEntries, eq(entryAnalyses.rawEntryId, rawEntries.id))
+      .where(eq(entryAnalyses.chapterId, chapterId))
+      .orderBy(asc(rawEntries.capturedAt));
+
+    return rows.map((r) => ({
+      rawEntryId: r.rawEntryId,
+      text: r.transcriptText ?? r.rawText ?? '',
+      consolidatedNote: r.consolidatedNote ?? null,
+      entryKind: r.entryKind,
+      relatedRawEntryId: r.relatedRawEntryId ?? null,
+      capturedAt: r.capturedAt,
+    }));
+  }
+
+  async insertNarrativeDraft(
+    input: CreateNarrativeDraftInput,
+  ): Promise<NarrativeDraftRecord> {
+    const maxRows = await this.db
+      .select({ maxVersion: max(narrativeDrafts.version) })
+      .from(narrativeDrafts)
+      .where(eq(narrativeDrafts.chapterId, input.chapterId));
+
+    const nextVersion = (maxRows[0]?.maxVersion ?? 0) + 1;
+
+    const inserted = await this.db
+      .insert(narrativeDrafts)
+      .values({
+        chapterId: input.chapterId,
+        version: nextVersion,
+        title: input.title,
+        content: input.content,
+        sourceEntryIds: input.sourceEntryIds,
+        status: 'draft',
+      })
+      .returning();
+
+    if (!inserted[0]) {
+      throw new Error('Failed to insert narrative draft');
+    }
+
+    return inserted[0];
+  }
+
+  async getLatestNarrativeDraft(
+    chapterId: string,
+  ): Promise<NarrativeDraftRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(narrativeDrafts)
+      .where(eq(narrativeDrafts.chapterId, chapterId))
+      .orderBy(desc(narrativeDrafts.version))
+      .limit(1);
+
+    return rows[0] ?? null;
   }
 
   async listRecentMemories(authorId: string, limit = 5): Promise<RecentMemoryContext[]> {

@@ -62,6 +62,39 @@ function createInMemoryRepo() {
     async listChapterTitles(authorId) {
       return chapters.filter((c) => c.authorId === authorId).map((c) => c.title);
     },
+    async listChaptersWithCounts(authorId) {
+      return chapters
+        .filter((c) => c.authorId === authorId)
+        .map((c) => ({
+          id: c.id,
+          slug: c.title.toLowerCase(),
+          title: c.title,
+          eraLabel: null,
+          entryCount: 0,
+          updatedAt: new Date(),
+        }));
+    },
+    async findChapterByTitleOrSlug() {
+      return null;
+    },
+    async listChapterEntriesForCompilation() {
+      return [];
+    },
+    async insertNarrativeDraft(input) {
+      return {
+        id: 'draft-1',
+        chapterId: input.chapterId,
+        version: 1,
+        title: input.title,
+        content: input.content,
+        sourceEntryIds: input.sourceEntryIds,
+        status: 'draft',
+        createdAt: new Date(),
+      };
+    },
+    async getLatestNarrativeDraft() {
+      return null;
+    },
     async listRecentMemories(authorId) {
       return rawEntries
         .filter((e) => e.authorId === authorId)

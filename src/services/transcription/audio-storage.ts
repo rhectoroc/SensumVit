@@ -7,6 +7,22 @@ export interface StoredAudio {
   fileName: string;
 }
 
+export interface StoreAudioInput {
+  authorId: string;
+  audioBuffer: Buffer;
+  mimeType: string;
+  originalFileName?: string;
+}
+
+/**
+ * Abstracción para almacenar audios originales de forma inmutable.
+ * Permite intercambiar almacenamiento local por Cloudflare R2 / AWS S3.
+ */
+export interface AudioStorageProvider {
+  readonly name: string;
+  store(input: StoreAudioInput): Promise<StoredAudio>;
+}
+
 const MIME_TO_EXT: Record<string, string> = {
   'audio/ogg': '.ogg',
   'audio/opus': '.opus',
@@ -15,6 +31,22 @@ const MIME_TO_EXT: Record<string, string> = {
   'audio/wav': '.wav',
   'audio/webm': '.webm',
 };
+
+export class LocalAudioStorageProvider implements AudioStorageProvider {
+  readonly name = 'local';
+
+  constructor(private readonly storageDir: string) {}
+
+  async store(input: StoreAudioInput): Promise<StoredAudio> {
+    return persistOriginalAudio(
+      this.storageDir,
+      input.authorId,
+      input.audioBuffer,
+      input.mimeType,
+      input.originalFileName,
+    );
+  }
+}
 
 /**
  * Guarda el archivo de audio original en disco de forma inmutable (nombre con UUID).
